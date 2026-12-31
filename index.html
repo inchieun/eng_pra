@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>영어 단어 · 퀴즈</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>📘 Word Cards</h1>
+    <button id="themeToggle" class="icon-btn" aria-label="다크/라이트 전환">🌙</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" role="tab" data-tab="cards">오늘의 단어</button>
+    <button class="tab" role="tab" data-tab="quiz">빈칸 퀴즈</button>
+    <button class="tab" role="tab" data-tab="wrong">오답노트 <span id="wrongBadge" class="badge">0</span></button>
+  </nav>
+
+  <main>
+    <section id="tab-cards" class="panel active"></section>
+    <section id="tab-quiz" class="panel"></section>
+    <section id="tab-wrong" class="panel"></section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
