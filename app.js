@@ -1,7 +1,12 @@
 const STORAGE_WRONG = "wordapp.wrong";
 const STORAGE_THEME = "wordapp.theme";
+const STORAGE_DAILY = "wordapp.daily";
+const STORAGE_SEEN = "wordapp.seen";
+const DAILY_SIZE = 10;
 
-let words = [];
+let words = [];       // 전체 단어 (words.json)
+let dailyWords = [];  // 오늘의 단어 (최대 DAILY_SIZE개)
+let dailyDate = "";   // dailyWords가 만들어진 날짜 키
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -13,6 +18,112 @@ const shuffle = (arr) => {
   }
   return a;
 };
+
+/* ---------- 일별 단어 선택 ---------- */
+function readJson(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return v === null || v === undefined ? fallback : v;
+  } catch { return fallback; }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 불가 환경은 무시 */ }
+}
+
+// 로컬 시간 기준 YYYY-MM-DD
+function todayKey() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// 문자열 시드 기반 난수 (FNV-1a 해시 + mulberry32)
+function seededRandom(seedStr) {
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function seededShuffle(arr, seed) {
+  const rnd = seededRandom(seed);
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// 사용 이력(wordapp.seen)에 없는 단어를 우선 count개 뽑는다.
+// 남은 단어가 부족하면 이력을 초기화하고 새 순환을 시작한다.
+function drawWords(count, chosen, seed) {
+  const names = words.map((w) => w.word);
+  const nameSet = new Set(names);
+  let seen = new Set(readJson(STORAGE_SEEN, []).filter((n) => nameSet.has(n)));
+  const taken = new Set(chosen);
+  const result = [];
+  const fill = (candidates) => {
+    for (const n of seededShuffle(candidates, seed)) {
+      if (result.length >= count) break;
+      result.push(n);
+      taken.add(n);
+      seen.add(n);
+    }
+  };
+  fill(names.filter((n) => !seen.has(n) && !taken.has(n)));
+  if (result.length < count) {
+    seen = new Set(taken); // 한 바퀴 완료: 이력 초기화 (오늘 단어부터 새 순환에 기록)
+    fill(names.filter((n) => !taken.has(n)));
+  }
+  writeJson(STORAGE_SEEN, [...seen]);
+  return result;
+}
+
+// 오늘의 단어 로드: 같은 날이면 저장본을 최신 words 기준으로 동기화, 날짜가 바뀌면 새로 선택
+function loadDaily(forceNew = false) {
+  const today = todayKey();
+  const allNames = words.map((w) => w.word);
+  const target = Math.min(DAILY_SIZE, words.length);
+  const stored = readJson(STORAGE_DAILY, null);
+  let names;
+
+  if (words.length <= DAILY_SIZE) {
+    names = allNames;
+  } else if (!forceNew && stored && stored.date === today && Array.isArray(stored.words)) {
+    const valid = new Set(allNames);
+    names = [...new Set(stored.words.map((x) => (typeof x === "string" ? x : x && x.word)))]
+      .filter((n) => valid.has(n))
+      .slice(0, target);
+    if (names.length < target) {
+      names = [...names, ...drawWords(target - names.length, names, today + ":sync")];
+    }
+  } else {
+    const seed = forceNew ? `${today}:${Date.now()}` : today;
+    names = drawWords(target, [], seed);
+  }
+
+  writeJson(STORAGE_DAILY, { date: today, words: names });
+  dailyDate = today;
+  const byName = new Map(words.map((w) => [w.word, w]));
+  return names.map((n) => byName.get(n)).filter(Boolean);
+}
+
+// 페이지를 연 채로 자정이 지난 경우 오늘 세트를 교체
+function refreshDailyIfNeeded() {
+  if (!words.length || dailyDate === todayKey()) return;
+  dailyWords = loadDaily();
+  quizState.quiz = null;
+  renderCards();
+}
 
 /* ---------- 테마 ---------- */
 function applyTheme(theme) {
@@ -57,8 +168,9 @@ function showTab(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
   if (!words.length) return;
+  refreshDailyIfNeeded();
   if (name === "wrong") renderWrong();
-  if (name === "quiz" && !quizState.quiz) startQuiz(words, $("#tab-quiz"), false);
+  if (name === "quiz" && !quizState.quiz) startQuiz(dailyWords, $("#tab-quiz"), false);
 }
 
 /* ---------- 1. 단어 카드 ---------- */
@@ -70,8 +182,24 @@ function cardHtml(w) {
     <p class="example">${esc(w.example)}</p>
   </article>`;
 }
+// 개발/확인용: 주소 뒤에 ?dev 를 붙이면 "오늘 세트 다시 뽑기" 버튼이 나타난다.
+const DEV_MODE = new URLSearchParams(location.search).has("dev");
+
 function renderCards() {
-  $("#tab-cards").innerHTML = `<div class="grid">${words.slice(0, 10).map(cardHtml).join("")}</div>`;
+  $("#tab-cards").innerHTML = `
+    <div class="daily-status">
+      <span>📅 ${esc(dailyDate)}</span>
+      <span>오늘 ${dailyWords.length}개 / 전체 ${words.length}개</span>
+      ${DEV_MODE ? '<button class="btn secondary" id="rerollBtn">오늘 세트 다시 뽑기</button>' : ""}
+    </div>
+    <div class="grid">${dailyWords.map(cardHtml).join("")}</div>`;
+  if (DEV_MODE) {
+    $("#rerollBtn").addEventListener("click", () => {
+      dailyWords = loadDaily(true);
+      quizState.quiz = null;
+      renderCards();
+    });
+  }
 }
 
 /* ---------- 2. 퀴즈 엔진 (퀴즈/오답노트 공용) ---------- */
@@ -141,7 +269,7 @@ function renderResult(key) {
   </div>`;
   s.container.querySelector("#againBtn").addEventListener("click", () => {
     if (s.isRetry) { quizState.wrong = null; renderWrong(); }
-    else startQuiz(words, s.container, false);
+    else startQuiz(dailyWords, s.container, false);
   });
 }
 
@@ -175,6 +303,7 @@ async function init() {
     const res = await fetch("words.json");
     if (!res.ok) throw new Error("HTTP " + res.status);
     words = await res.json();
+    dailyWords = loadDaily();
     renderCards();
   } catch (e) {
     document.querySelectorAll(".panel").forEach((p) => {

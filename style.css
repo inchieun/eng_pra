@@ -75,3 +75,10 @@ main { padding-top: 16px; padding-bottom: 40px; }
   .options { grid-template-columns: 1fr; }
   .tab { font-size: .85rem; padding: 9px 10px; }
 }
+
+.daily-status {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  margin-bottom: 14px; color: var(--muted); font-size: .95rem;
+}
+.daily-status span:last-of-type { color: var(--primary); font-weight: 600; }
+.daily-status .btn { margin-left: auto; }
